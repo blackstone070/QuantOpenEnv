@@ -281,15 +281,27 @@ def _current_price() -> float:
 
 
 def _run_grader() -> float:
-    """Run the active task's grader and return score in [0.0, 1.0]."""
+    """
+    Run the active task's grader and return score strictly within (0.0, 1.0).
+    Per Meta/Scaler Phase 2 requirements: Scores cannot be exactly 0.0 or 1.0.
+    """
     final_value = _episode["cash"] + _episode["holdings"].get("SPY", 0.0) * _current_price()
-    score = _GRADERS[_episode["task_id"]](
+    
+    # Calculate the original raw score
+    raw_score = _GRADERS[_episode["task_id"]](
         final_value   = final_value,
         initial_value = _episode["initial_value"],
         peak_value    = _episode["peak_value"],
     )
-    return round(max(0.0, min(1.0, score)), 6)
-
+    
+    # 1. First, clamp to [0, 1] as before
+    clamped_score = max(0.0, min(1.0, raw_score))
+    
+    # 2. Apply a linear squeeze to ensure the score is strictly between 0 and 1
+    # This transforms 0.0 -> 0.01 and 1.0 -> 0.99
+    strict_score = 0.01 + (clamped_score * 0.98)
+    
+    return round(strict_score, 4)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # API Routes

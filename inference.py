@@ -115,7 +115,7 @@ def log_end(
     success_str  = "true" if success else "false"
     print(
         f"[END] success={success_str} steps={steps} "
-        f"score={score:.2f} rewards={rewards_str}",
+        f"score={score:.4f} rewards={rewards_str}",
         flush=True,
     )
 
@@ -178,16 +178,23 @@ def _ask_llm(observation: dict, goal: str, step_num: int) -> dict:
 
 def _normalise_score(episode_rewards: List[float], grade_score: Optional[float]) -> float:
     """
-    Prefer the /grade endpoint score (already in [0,1]).
-    Fall back to normalising cumulative reward if /grade is unavailable.
+    Prefer the /grade endpoint score. Apply a strict squeeze to ensure 
+    the result is strictly within (0, 1) to satisfy Phase 2 validation.
     """
+    # 1. Determine the raw score [0, 1]
     if grade_score is not None:
-        return round(max(0.0, min(1.0, grade_score)), 2)
-    # Fallback: map sum of rewards from [-MAX_STEPS, MAX_STEPS] → [0, 1]
-    raw   = sum(episode_rewards)
-    score = (raw + MAX_STEPS) / (2 * MAX_STEPS)
-    return round(max(0.0, min(1.0, score)), 2)
+        raw_score = max(0.0, min(1.0, grade_score))
+    else:
+        # Fallback: map sum of rewards from [-MAX_STEPS, MAX_STEPS] → [0, 1]
+        raw_val = sum(episode_rewards)
+        raw_score = (raw_val + MAX_STEPS) / (2 * MAX_STEPS)
+        raw_score = max(0.0, min(1.0, raw_score))
 
+    # 2. Apply the strict squeeze: Transforms [0, 1] into [0.01, 0.99]
+    # Formula: lower_bound + (raw * (upper_bound - lower_bound))
+    strict_score = 0.01 + (raw_score * 0.98)
+    
+    return round(strict_score, 4)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Single task runner
