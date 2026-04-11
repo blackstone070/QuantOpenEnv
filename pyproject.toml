@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quantopenenv"
+version = "0.1.0"
+description = "A quantitative trading environment for OpenEnv Round 1"
+authors = [
+    {name = "Devesh Joshi", email = "dnjoshi070@gmail.com"}
+]
+dependencies = [
+    "fastapi",
+    "uvicorn",
+    "pandas",
+    "pydantic",
+    "requests",
+    "yfinance",
+    "numpy",
+    "openai"
+]
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["server*", "models*"]
