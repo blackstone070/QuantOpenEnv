@@ -20,6 +20,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Optional
+import uvicorn
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
@@ -496,3 +497,9 @@ def grade() -> dict:
         done             = _episode["done"],
         passed           = score >= 0.5,
     ).model_dump()
+
+def main():
+   uvicorn.run("server.app:app", host="0.0.0.0", port=8000)
+
+if __name__ == "__main__":
+    main()
