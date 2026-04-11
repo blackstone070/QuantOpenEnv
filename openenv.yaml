@@ -1,0 +1,33 @@
+version: "1.0"
+env_name: "QuantOpenEnv"
+benchmark: "QuantOpenEnv"
+entrypoint: "python inference.py"
+sdk: "docker"
+app_port: 8000
+
+tasks:
+  - id: "task_1"
+    name: "bull-market-navigation"
+    difficulty: "easy"
+    description: "Buy SPY in a 2017 bull market to achieve 5% portfolio growth."
+    max_steps: 50
+    success_threshold: 0.3
+
+  - id: "task_2"
+    name: "volatile-market-survival"
+    difficulty: "medium"
+    description: "Trade SPY during the 2020 COVID crash and recovery using RSI/MACD signals."
+    max_steps: 50
+    success_threshold: 0.3
+
+  - id: "task_3"
+    name: "financial-crisis-management"
+    difficulty: "hard"
+    description: "Protect a $100k portfolio during the 2008 financial crisis by minimising losses."
+    max_steps: 50
+    success_threshold: 0.1
+
+endpoints:
+  reset: "POST /reset"
+  step:  "POST /step"
+  state: "GET /state"
