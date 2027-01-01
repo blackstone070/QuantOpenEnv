@@ -1,517 +1,255 @@
-# =============================================================================
-# server/main.py  —  QuantOpenEnv FastAPI Server
-#
-# OpenEnv-required endpoints:
-#   POST /reset          → Observation   (starts a fresh episode)
-#   POST /step           → StepResponse  (advance one trading day)
-#   GET  /state          → StateResponse (full internal state — REQUIRED by spec)
-#
-# Extra endpoints (used by inference.py and graders):
-#   GET  /grade          → GradeResponse (task score 0.0-1.0)
-#   GET  /tasks          → list of task definitions
-#   GET  /health         → {"status": "ok"}
-#   GET  /docs           → auto-generated Swagger UI (FastAPI default)
-# =============================================================================
-
-from __future__ import annotations
-
-import math
-import os
-import sys
+"""QuantOpenEnv server: dashboard API, MCP tools for AI agents, and the OpenEnv interface."""
+import ipaddress
+import json
+import random
+import threading
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
-import uvicorn
 
-import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.staticfiles import StaticFiles
+from fastmcp import FastMCP
+from pydantic import BaseModel, Field
+from sqlalchemy import select
 
-# ── resolve import path so models.py is always found ────────────────────────
-ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(ROOT))
-from models import (
-    Action, Observation, Reward,
-    StepResponse, StateResponse, GradeResponse,
-)
+from quantenv import llm_agent, market, store
+from quantenv.agents import AGENTS
+from quantenv.benchmark import RESULTS
+from quantenv.env import CASH, TASKS, replay
+from quantenv.tracing import TracedRun
+from server.openenv_server import openenv
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Configuration — all tuneable via environment variables
-# ─────────────────────────────────────────────────────────────────────────────
-INITIAL_CASH   = float(os.getenv("INITIAL_CASH",   "10000"))   # starting portfolio cash
-MAX_STEPS      = int(os.getenv("MAX_STEPS",         "10"))      # steps per episode
-DRAWDOWN_THRESH= float(os.getenv("DRAWDOWN_THRESH", "0.05"))    # 5 % drawdown triggers penalty
-DATA_PATH      = ROOT / "data" / "sp500_history.csv"
+WEB = Path(__file__).parent.parent / "web" / "dist"
+LLM_RUNS_A_DAY = 8  # Keeps within a free API plan
+MAX_LIVE = 200
+LIVE_SECONDS = 3600
 
-# Task configuration — maps task_id → year slice of historical data
-TASK_CONFIG: dict = {
-    "task_1": {
-        "name":        "Bull Market Navigation",
-        "difficulty":  "easy",
-        "year":        2017,        # SPY +19 %  — agent should profit
-        "description": (
-            "Manage a $10,000 portfolio during the 2017 bull market. "
-            "Goal: grow value by buying SPY when RSI < 60 and MACD is positive."
-        ),
-    },
-    "task_2": {
-        "name":        "Volatile Market Survival",
-        "difficulty":  "medium",
-        "year":        2020,        # COVID crash + recovery — high volatility
-        "description": (
-            "Manage a $10,000 portfolio during the 2020 COVID crash and recovery. "
-            "Goal: preserve capital during the crash, recover during the rebound. "
-            "Sell when RSI > 70, buy when RSI < 35."
-        ),
-    },
-    "task_3": {
-        "name":        "Financial Crisis Management",
-        "difficulty":  "hard",
-        "year":        2008,        # GFC — SPY -37 %  — capital preservation
-        "description": (
-            "Manage a $10,000 portfolio during the 2008 financial crisis. "
-            "Goal: protect portfolio value. Capital preservation is paramount. "
-            "Avoid large positions — the market will keep falling."
-        ),
-    },
-}
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Global episode state  (single-session; fine for sequential evaluation)
-# ─────────────────────────────────────────────────────────────────────────────
-_episode: dict = {}
-_df: Optional[pd.DataFrame] = None
+live: dict[str, tuple[float, TracedRun]] = {}  # Unfinished episodes played by people or MCP agents
+live_lock, llm_lock = threading.Lock(), threading.Lock()
+calls: dict[str, deque] = defaultdict(deque)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# FastAPI app
-# ─────────────────────────────────────────────────────────────────────────────
-app = FastAPI(
-    title="QuantOpenEnv",
-    description="OpenEnv-compliant quantitative trading environment.",
-    version="1.0.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def limit(key: str, most: int, seconds: int, message: str = "Too many requests. Wait a minute, then try again."):
+    now = time.monotonic()
+    with live_lock:
+        if len(calls) > 5000:
+            for old in [k for k, v in calls.items() if not v or v[-1] < now - 86400]:
+                del calls[old]
+        recent = calls[key]
+        while recent and recent[0] < now - seconds:
+            recent.popleft()
+        if len(recent) >= most:
+            raise HTTPException(429, message)
+        recent.append(now)
 
 
-@app.on_event("startup")
-def _startup() -> None:
-    global _df
-    if not DATA_PATH.exists():
-        raise RuntimeError(
-            f"Data file not found: {DATA_PATH}. "
-            "Run download_data.py first (or let the Dockerfile do it)."
-        )
-    _df = pd.read_csv(DATA_PATH, index_col=0, parse_dates=True)
-    # Normalise column names — flatten MultiIndex if present
-    if isinstance(_df.columns, pd.MultiIndex):
-        _df.columns = _df.columns.get_level_values(0)
-    for col in ["Close", "RSI", "MACD", "Signal_Line"]:
-        if col not in _df.columns:
-            raise RuntimeError(f"Missing column '{col}' in {DATA_PATH}.")
-    print(f"[QuantOpenEnv] Data loaded: {len(_df)} rows.")
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Internal helpers
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _year_slice(year: int) -> pd.DataFrame:
-    """Return rows for a given calendar year, reset index to integers."""
-    assert _df is not None, "Data not loaded"
-    subset = _df[_df.index.year == year].copy()
-    if len(subset) < MAX_STEPS + 5:
-        raise HTTPException(500, f"Not enough data for year {year}.")
-    return subset.reset_index()
-
-
-def _safe_float(val, default: float = 0.0) -> float:
-    """Return a finite float, falling back to default on NaN / None."""
+def visitor(request: Request) -> str:
+    address = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     try:
-        v = float(val)
-        return v if math.isfinite(v) else default
-    except Exception:
-        return default
+        return str(ipaddress.ip_address(address))
+    except ValueError:
+        return request.client.host if request.client else "unknown"
 
 
-def _build_observation(step_idx: int) -> Observation:
-    """Construct an Observation from current episode state at step_idx."""
-    data  = _episode["data"]
-    row   = data.iloc[min(step_idx, len(data) - 1)]
-    price = _safe_float(row["Close"], 400.0)
-
-    qty   = _episode["holdings"].get("SPY", 0.0)
-    value = _episode["cash"] + qty * price
-
-    rsi    = _safe_float(row.get("RSI",         50.0), 50.0)
-    macd   = _safe_float(row.get("MACD",         0.0),  0.0)
-    signal = _safe_float(row.get("Signal_Line",  0.0),  0.0)
-
-    # Rule-based qualitative signal (stands in for an LSTM)
-    if rsi < 35 and macd > signal:
-        qual = "BULLISH"
-    elif rsi > 65 and macd < signal:
-        qual = "BEARISH"
-    else:
-        qual = "NEUTRAL"
-
-    # Extract date string safely
-    if "Date" in row.index:
-        date_str = str(row["Date"])[:10]
-    elif hasattr(row.name, "strftime"):
-        date_str = row.name.strftime("%Y-%m-%d")
-    else:
-        date_str = str(step_idx)
-
-    return Observation(
-        portfolio_value = round(value,  2),
-        cash_balance    = round(_episode["cash"], 2),
-        holdings        = {"SPY": round(qty, 4)},
-        current_prices  = {"SPY": round(price, 2)},
-        indicators      = {"SPY": {
-            "RSI":         round(rsi,    4),
-            "MACD":        round(macd,   4),
-            "Signal_Line": round(signal, 4),
-        }},
-        lstm_signal = qual,
-        step        = step_idx,
-        max_steps   = MAX_STEPS,
-        date        = date_str,
-        task_id     = _episode["task_id"],
-    )
+def begin(agent: str, label: str, task: str, seed: int | None) -> TracedRun:
+    if task not in TASKS:
+        raise HTTPException(422, f"Unknown market. Use one of: {', '.join(TASKS)}.")
+    run = TracedRun(agent, label, task, random.randrange(1_000_000) if seed is None else seed)
+    now = time.monotonic()
+    with live_lock:
+        expired = [k for k, (used, _) in live.items() if used < now - LIVE_SECONDS]
+        if len(live) - len(expired) >= MAX_LIVE:
+            expired.append(min(live, key=lambda k: live[k][0]))
+        gone = [live.pop(k)[1] for k in expired]
+        live[run.id] = (now, run)
+    for old in gone:
+        old.close("stopped")
+    return run
 
 
-def _compute_reward(prev_value: float, curr_value: float, action: Action) -> Reward:
-    """
-    Shaped reward with three components:
-      1. portfolio_return  — primary signal, normalised by initial value
-      2. drawdown_penalty  — capital preservation signal
-      3. trade_penalty     — discourages churn
-    """
-    initial = _episode["initial_value"]
-    peak    = _episode["peak_value"]
-
-    # 1. Normalised step return — clipped to [-0.5, 0.5]
-    pct_return       = (curr_value - prev_value) / max(initial, 1.0)
-    portfolio_return = max(-0.5, min(0.5, pct_return))
-
-    # Update running peak
-    if curr_value > peak:
-        _episode["peak_value"] = curr_value
-        peak = curr_value
-
-    # 2. Drawdown penalty (fires beyond DRAWDOWN_THRESH from peak)
-    drawdown        = (peak - curr_value) / max(peak, 1.0)
-    excess_dd       = max(0.0, drawdown - DRAWDOWN_THRESH)
-    drawdown_penalty = max(-0.3, -excess_dd * 2.0)
-
-    # 3. Trade penalty (small friction per non-HOLD action)
-    trade_penalty = -0.005 if action.side != "HOLD" else 0.0
-
-    total = portfolio_return + drawdown_penalty + trade_penalty
-    total = round(max(-1.0, min(1.0, total)), 6)
-
-    return Reward(
-        portfolio_return = round(portfolio_return,  6),
-        drawdown_penalty = round(drawdown_penalty,  6),
-        trade_penalty    = round(trade_penalty,     6),
-        total            = total,
-    )
+def advance(run_id: str, target: float | None, reason: str, days: int = 1) -> dict:
+    with live_lock:
+        if run_id not in live:
+            raise HTTPException(404, "This episode is over or has expired. Start a new one.")
+        run = live[run_id][1]
+        live[run_id] = (time.monotonic(), run)
+    with run.lock:
+        if run.episode.done:
+            raise HTTPException(409, "This episode is over.")
+        reward = 0.0
+        for i in range(min(days, run.episode.days - run.episode.day)):
+            reward += run.step(lambda seen, first=i == 0: (target, reason) if first else (None, "Keeps the position."))
+    if run.episode.done:
+        with live_lock:
+            live.pop(run_id, None)
+    return {"reward": round(reward, 6), **status(run)}
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Per-task grader functions  (deterministic, score in [0.0, 1.0])
-# ─────────────────────────────────────────────────────────────────────────────
-
-def _grade_task_1(final_value: float, initial_value: float, peak_value: float) -> float:
-    """
-    Easy — Bull Market Navigation (2017, SPY +19 %).
-    Full score = 5 %+ total return. Partial credit for any positive return.
-    """
-    ret = (final_value - initial_value) / max(initial_value, 1.0)
-    if ret >= 0.05:
-        return 1.0
-    if ret >= 0.0:
-        return 0.5 + ret * 10.0          # 0.50 – 1.00
-    return max(0.0, 0.5 + ret * 5.0)     # penalise losses < 0
+def status(run: TracedRun) -> dict:
+    done = run.episode.done
+    return {"run_id": run.id, "done": done, "seen": run.episode.observe(), "result": run.episode.result() if done else None}
 
 
-def _grade_task_2(final_value: float, initial_value: float, peak_value: float) -> float:
-    """
-    Medium — Volatile Market Survival (2020 COVID).
-    60 % weight on return, 40 % on max-drawdown control.
-    """
-    ret            = (final_value - initial_value) / max(initial_value, 1.0)
-    max_dd         = (peak_value - final_value) / max(peak_value, 1.0)
-    capital_score  = max(0.0, min(1.0, (ret + 0.10) / 0.20))   # -10 %→0, +10 %→1
-    drawdown_score = max(0.0, 1.0 - max_dd * 5.0)              # 20 % DD → 0
-    return round(0.6 * capital_score + 0.4 * drawdown_score, 6)
+mcp = FastMCP("QuantOpenEnv", instructions="Trade one stock index for 60 days. Start an episode, then call trade until done is true.")
 
 
-def _grade_task_3(final_value: float, initial_value: float, peak_value: float) -> float:
-    """
-    Hard — Financial Crisis Management (2008 GFC, SPY -37 %).
-    Almost entirely about NOT losing money.
-    Retain >= 95 % of capital → full score.
-    """
-    retention = final_value / max(initial_value, 1.0)
-    if retention >= 0.95:
-        return 1.0
-    if retention >= 0.80:
-        return (retention - 0.80) / 0.15    # 0.0 – 1.0 between 80 – 95 %
-    return max(0.0, (retention - 0.50) / 0.30)
+@mcp.tool
+def list_markets() -> dict:
+    """The market periods an episode can use."""
+    return {key: task["name"] for key, task in TASKS.items()}
 
 
-_GRADERS = {
-    "task_1": _grade_task_1,
-    "task_2": _grade_task_2,
-    "task_3": _grade_task_3,
-}
+@mcp.tool
+def start_episode(market: str = "recent", seed: int | None = None) -> dict:
+    """Start a 60-day episode with 10,000 dollars in cash. Returns a run_id and today's indicators."""
+    limit("mcp", 60, 60)
+    return status(begin("mcp", "MCP agent", market, seed))
 
 
-def _current_price() -> float:
-    """Return current close price from episode data."""
-    step = min(_episode["step"], len(_episode["data"]) - 1)
-    return _safe_float(_episode["data"].iloc[step]["Close"], 400.0)
+@mcp.tool
+def trade(run_id: str, target: float | None = None, reason: str = "", days: int = 1) -> dict:
+    """Set the share of the portfolio held in the index (0 to 1, or leave out to hold) and move forward 1 to 5 days."""
+    if target is not None and not 0 <= target <= 1:
+        raise ValueError("target must be between 0 and 1.")
+    return advance(run_id, target, reason or "No reason given.", min(max(days, 1), 5))
 
 
-def _run_grader() -> float:
-    """
-    Run the active task's grader and return score strictly within (0.0, 1.0).
-    Per Meta/Scaler Phase 2 requirements: Scores cannot be exactly 0.0 or 1.0.
-    """
-    final_value = _episode["cash"] + _episode["holdings"].get("SPY", 0.0) * _current_price()
-    
-    # Calculate the original raw score
-    raw_score = _GRADERS[_episode["task_id"]](
-        final_value   = final_value,
-        initial_value = _episode["initial_value"],
-        peak_value    = _episode["peak_value"],
-    )
-    
-    # 1. First, clamp to [0, 1] as before
-    clamped_score = max(0.0, min(1.0, raw_score))
-    
-    # 2. Apply a linear squeeze to ensure the score is strictly between 0 and 1
-    # This transforms 0.0 -> 0.01 and 1.0 -> 0.99
-    strict_score = 0.01 + (clamped_score * 0.98)
-    
-    return round(strict_score, 4)
-
-# ─────────────────────────────────────────────────────────────────────────────
-# API Routes
-# ─────────────────────────────────────────────────────────────────────────────
-
-@app.get("/health")
-def health() -> dict:
-    """Health check — always returns 200 when server is up."""
-    return {"status": "ok", "env": "QuantOpenEnv", "version": "1.0.0"}
+mcp_app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True, host_origin_protection=False)
 
 
-@app.get("/tasks")
-def list_tasks() -> list:
-    """List all available tasks with metadata."""
-    return [
-        {
-            "id":          tid,
-            "name":        cfg["name"],
-            "difficulty":  cfg["difficulty"],
-            "year":        cfg["year"],
-            "description": cfg["description"],
-        }
-        for tid, cfg in TASK_CONFIG.items()
-    ]
+@asynccontextmanager
+async def lifespan(app):
+    store.start_up()
+    if not recent_runs():  # Give a new database something to show
+        for agent, task in (("trend", "crisis_2008"), ("rsi_macd", "recent"), ("ppo", "crash_2020")):
+            play_to_end(TracedRun(agent, AGENTS[agent].label, task, 1), AGENTS[agent]())
+    async with mcp_app.lifespan(app):
+        yield
 
 
-@app.post("/reset")
-def reset(task_id: str = Query(default="task_1")) -> dict:
-    """
-    Reset the environment for the given task_id.
-    Returns the initial Observation as a plain dict.
-
-    Parameters
-    ----------
-    task_id : str   — one of task_1, task_2, task_3  (default: task_1)
-    """
-    if task_id not in TASK_CONFIG:
-        raise HTTPException(
-            400,
-            f"Unknown task_id '{task_id}'. Valid values: {list(TASK_CONFIG)}."
-        )
-
-    cfg  = TASK_CONFIG[task_id]
-    data = _year_slice(cfg["year"])
-
-    _episode.clear()
-    _episode.update({
-        "task_id":         task_id,
-        "task_name":       cfg["name"],
-        "difficulty":      cfg["difficulty"],
-        "data":            data,
-        "step":            0,
-        "cash":            INITIAL_CASH,
-        "holdings":        {"SPY": 0.0},
-        "initial_value":   INITIAL_CASH,
-        "peak_value":      INITIAL_CASH,
-        "done":            False,
-        "episode_rewards": [],
-        "max_drawdown":    0.0,
-    })
-
-    return _build_observation(0).model_dump()
+app = FastAPI(title="QuantOpenEnv", version="2.0.0", lifespan=lifespan)
+openenv.register_routes(app)
 
 
-@app.post("/step")
-def step(action: Action) -> dict:
-    """
-    Advance the environment by one trading day.
-
-    Accepts an Action (ticker, side, quantity).
-    Returns a StepResponse: observation, reward, done, info, reward_breakdown.
-    """
-    if not _episode:
-        raise HTTPException(400, "No active episode. Call POST /reset first.")
-    if _episode["done"]:
-        raise HTTPException(
-            400, "Episode finished. Call POST /reset to start a new episode."
-        )
-
-    current_step = _episode["step"]
-    data         = _episode["data"]
-    price        = _safe_float(data.iloc[current_step]["Close"], 400.0)
-
-    # Portfolio value BEFORE action
-    qty_before = _episode["holdings"].get("SPY", 0.0)
-    prev_value = _episode["cash"] + qty_before * price
-
-    # ── Execute trade ────────────────────────────────────────────────────────
-    error_msg: Optional[str] = None
-
-    if action.side == "BUY":
-        max_affordable = math.floor(_episode["cash"] / price) if price > 0 else 0
-        qty_to_buy     = min(action.quantity, max_affordable)
-        if qty_to_buy <= 0:
-            error_msg = "insufficient_cash"
-        else:
-            _episode["cash"]            -= qty_to_buy * price
-            _episode["holdings"]["SPY"]  = qty_before + qty_to_buy
-
-    elif action.side == "SELL":
-        held       = _episode["holdings"].get("SPY", 0.0)
-        qty_to_sell = min(action.quantity, held)
-        if qty_to_sell <= 0:
-            error_msg = "no_holdings_to_sell"
-        else:
-            _episode["cash"]            += qty_to_sell * price
-            _episode["holdings"]["SPY"]  = held - qty_to_sell
-
-    # HOLD — no-op
-
-    # ── Advance step ─────────────────────────────────────────────────────────
-    _episode["step"] += 1
-    next_step         = _episode["step"]
-    done              = next_step >= MAX_STEPS or next_step >= len(data)
-    _episode["done"]  = done
-
-    # Build observation at new step
-    obs_idx  = min(next_step, len(data) - 1)
-    obs      = _build_observation(obs_idx)
-    curr_val = obs.portfolio_value
-
-    # ── Compute shaped reward ────────────────────────────────────────────────
-    reward_obj = _compute_reward(prev_value, curr_val, action)
-
-    # Track max drawdown
-    peak = _episode["peak_value"]
-    dd   = (peak - curr_val) / max(peak, 1.0)
-    if dd > _episode["max_drawdown"]:
-        _episode["max_drawdown"] = dd
-
-    _episode["episode_rewards"].append(reward_obj.total)
-
-    return StepResponse(
-        observation      = obs,
-        reward           = reward_obj.total,
-        done             = done,
-        info             = {
-            "step":       next_step,
-            "task_id":    _episode["task_id"],
-            "error":      error_msg,
-            "prev_value": round(prev_value, 2),
-            "curr_value": round(curr_val,   2),
-            "price":      round(price,      2),
-        },
-        reward_breakdown = reward_obj,
-    ).model_dump()
+class RunRequest(BaseModel):
+    agent: str
+    task: str = "recent"
+    seed: int | None = Field(None, ge=0, le=10**9)
 
 
-@app.get("/state")
-def state() -> dict:
-    """
-    Return the full internal episode state.
-    REQUIRED by the OpenEnv spec.
-    """
-    if not _episode:
-        raise HTTPException(400, "No active episode. Call POST /reset first.")
-
-    curr_step = _episode["step"]
-    obs       = _build_observation(min(curr_step, len(_episode["data"]) - 1))
-    price     = _current_price()
-    curr_val  = _episode["cash"] + _episode["holdings"].get("SPY", 0.0) * price
-    ret_pct   = (curr_val - _episode["initial_value"]) / max(_episode["initial_value"], 1.0) * 100
-
-    return StateResponse(
-        task_id          = _episode["task_id"],
-        task_name        = _episode["task_name"],
-        difficulty       = _episode["difficulty"],
-        current_step     = curr_step,
-        max_steps        = MAX_STEPS,
-        initial_value    = _episode["initial_value"],
-        current_value    = round(curr_val, 2),
-        peak_value       = round(_episode["peak_value"], 2),
-        total_return_pct = round(ret_pct, 4),
-        observation      = obs,
-        episode_rewards  = _episode["episode_rewards"],
-        done             = _episode["done"],
-    ).model_dump()
+class PlayRequest(BaseModel):
+    task: str = "recent"
+    seed: int | None = Field(None, ge=0, le=10**9)
 
 
-@app.get("/grade")
-def grade() -> dict:
-    """
-    Run the deterministic task grader on the current episode.
-    Returns a score in [0.0, 1.0].
-    Can be called at any point but most meaningful after done=True.
-    """
-    if not _episode:
-        raise HTTPException(400, "No active episode. Call POST /reset first.")
+class TradeRequest(BaseModel):
+    target: float | None = Field(None, ge=0, le=1)
+    days: int = Field(1, ge=1, le=5)
 
-    price       = _current_price()
-    final_value = _episode["cash"] + _episode["holdings"].get("SPY", 0.0) * price
-    ret_pct     = (final_value - _episode["initial_value"]) / max(_episode["initial_value"], 1.0) * 100
-    score       = _run_grader()
-    max_dd_pct  = round(_episode["max_drawdown"] * 100, 4)
 
-    return GradeResponse(
-        task_id          = _episode["task_id"],
-        task_name        = _episode["task_name"],
-        score            = score,
-        final_value      = round(final_value, 2),
-        initial_value    = round(_episode["initial_value"], 2),
-        total_return_pct = round(ret_pct, 4),
-        max_drawdown_pct = max_dd_pct,
-        steps_taken      = _episode["step"],
-        done             = _episode["done"],
-        passed           = score >= 0.5,
-    ).model_dump()
+@app.get("/api/info")
+def info():
+    agents = [{"name": a.name, "label": a.label, "ready": True} for a in AGENTS.values()]
+    agents.append({"name": "llm", "label": llm_agent.LanguageModel.label, "ready": bool(llm_agent.API_KEY)})
+    return {"agents": agents, "tasks": [{"name": k, "label": t["name"]} for k, t in TASKS.items()], "benchmark": json.loads(RESULTS.read_text())}
+
+
+def play_to_end(run: TracedRun, agent):
+    try:
+        while not run.episode.done:
+            run.step(agent.decide)
+    except Exception as e:
+        print(f"Run {run.id} failed: {type(e).__name__}: {str(e)[:200]}")
+        run.close("failed")
+
+
+def play_llm(run: TracedRun):
+    try:
+        play_to_end(run, llm_agent.LanguageModel())
+    finally:
+        with live_lock:
+            live.pop(run.id, None)
+        llm_lock.release()
+
+
+@app.post("/api/runs")
+def start_run(body: RunRequest, request: Request, background: BackgroundTasks):
+    limit(f"run {visitor(request)}", 20, 60)
+    if body.agent == "llm":
+        if not llm_agent.API_KEY:
+            raise HTTPException(503, "The language model is off because this server has no API key.")
+        if not llm_lock.acquire(blocking=False):
+            raise HTTPException(429, "The language model is busy with another run. Try again in a few minutes.")
+        try:
+            limit("llm", LLM_RUNS_A_DAY, 86400, "The language model has used its free runs for today. Try another agent.")
+            run = begin("llm", llm_agent.LanguageModel.label, body.task, body.seed)
+        except BaseException:
+            llm_lock.release()
+            raise
+        background.add_task(play_llm, run)
+        return {"id": run.id}
+    if body.agent not in AGENTS:
+        raise HTTPException(422, "Unknown agent.")
+    run = begin(body.agent, AGENTS[body.agent].label, body.task, body.seed)
+    play_to_end(run, AGENTS[body.agent]())
+    with live_lock:
+        live.pop(run.id, None)
+    return {"id": run.id}
+
+
+@app.get("/api/runs")
+def recent_runs():
+    with store.Session() as db:
+        rows = db.scalars(select(store.Run).where(store.Run.status == "done").order_by(store.Run.created_at.desc()).limit(12))
+        return [{"id": r.id, "label": r.label, "task": r.task, "score": r.score, "return": r.result["return"], "created": r.created_at.isoformat()} for r in rows]
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str):
+    with store.Session() as db:
+        run = db.get(store.Run, run_id)
+        if not run:
+            raise HTTPException(404, "This run does not exist, or it was removed to make room for newer ones.")
+        body = {"id": run.id, "agent": run.agent, "label": run.label, "task": run.task, "seed": run.seed, "status": run.status, "result": run.result}
+        if run.status == "running":
+            entry = live.get(run_id)
+            return {**body, "day": entry[1].episode.day if entry else 0}
+        spans = db.scalars(select(store.Span).where(store.Span.run_id == run_id).order_by(store.Span.start_us)).all()
+    days = sum(s.name == "day" for s in spans)
+    return {
+        **body, "dates": [str(d) for d in market.DATES[run.start:run.start + days + 1]],
+        "prices": [round(float(p) * 100 / float(market.CLOSE[run.start]), 3) for p in market.CLOSE[run.start:run.start + days + 1]],
+        "buy_and_hold": [round(v, 2) for v in replay(run.start, days, 1.0).values] if days else [CASH],
+        "half": [round(v, 2) for v in replay(run.start, days, 0.5).values] if days else [CASH],
+        "spans": [{"id": s.id, "parent": s.parent, "name": s.name, "start": s.start_us, "duration": s.duration_us, "attributes": s.attributes} for s in spans],
+    }
+
+
+@app.post("/api/play")
+def play(body: PlayRequest, request: Request):
+    limit(f"run {visitor(request)}", 20, 60)
+    return status(begin("person", "Person", body.task, body.seed))
+
+
+@app.post("/api/play/{run_id}")
+def play_step(run_id: str, body: TradeRequest, request: Request):
+    limit(f"step {visitor(request)}", 240, 60)
+    return advance(run_id, body.target, "Chosen by a person.", body.days)
+
+
+app.mount("/tools", mcp_app)
+if WEB.exists():
+    app.mount("/", StaticFiles(directory=WEB, html=True), name="web")
+
 
 def main():
-   uvicorn.run("server.app:app", host="0.0.0.0", port=8000)
+    import os
+
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
+
 
 if __name__ == "__main__":
     main()
