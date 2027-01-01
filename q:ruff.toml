@@ -1,0 +1,4 @@
+line-length = 200
+
+[lint]
+ignore = ["BLE001"]  # A failed run is recorded whatever went wrong
