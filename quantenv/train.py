@@ -1,19 +1,21 @@
-"""Train the PPO agent: python -m quantenv.train
+"""Train the PPO agent on many stocks: python -m quantenv.train prices-folder
 
-Learns on 2009 to 2016 and picks the best checkpoint on 2018 to 2019. The benchmark years are never used here.
+Learns on 2009 to 2016 and picks the best checkpoint on 2018 to 2019. The benchmark's stocks and years are never used here.
 """
 import argparse
 import json
+from pathlib import Path
 
 import numpy as np
 import torch
 from torch import nn
 from torch.distributions import Categorical
 
-from . import market
 from .agents import POLICY, PPO
 from .env import DAYS, Episode
 from .gym_env import TradingEnv
+from .snapshot import read
+from .universe import TRAINING
 
 ENVS, GAMMA, LAMBDA, CLIP = 64, 0.99, 0.95, 0.2
 
@@ -22,15 +24,16 @@ def network(outputs):
     return nn.Sequential(nn.Linear(13, 24), nn.Tanh(), nn.Linear(24, 24), nn.Tanh(), nn.Linear(24, outputs))
 
 
-def validate(policy) -> float:
-    """Average total reward over every fifth start in 2018 and 2019."""
+def validate(policy, stocks) -> float:
+    """Average reward over every stretch of 2018 and 2019, on the scale of the score."""
     agent, rewards = PPO(export(policy)), []
-    first, last = market.days_between("2018-01-01", "2019-12-31")
-    for start in range(first, last - DAYS, 5):
-        episode = Episode("validation", start=start)
-        while not episode.done:
-            episode.step(agent.decide(episode.observe())[0])
-        rewards.append(episode.total_reward)
+    for prices in stocks:
+        first, last = prices.between("2018-01-01", "2019-12-31")
+        for start in range(first, last - DAYS + 1, DAYS):
+            episode = Episode(prices, start=start)
+            while not episode.done:
+                episode.step(agent.decide(episode.observe())[0])
+            rewards.append(episode.total_reward / episode.usual_move)
     return float(np.mean(rewards))
 
 
@@ -39,12 +42,12 @@ def export(policy) -> list[dict]:
             for m in policy if isinstance(m, nn.Linear)]
 
 
-def train(seed: int, updates: int):
+def train(stocks, seed: int, updates: int):
     torch.manual_seed(seed)
     policy, critic = network(3), network(1)
     nn.init.zeros_(policy[-1].weight)
     optimiser = torch.optim.Adam([*policy.parameters(), *critic.parameters()], lr=1e-3, eps=1e-5)
-    envs = [TradingEnv() for _ in range(ENVS)]
+    envs = [TradingEnv(stocks) for _ in range(ENVS)]
     best, best_layers = -np.inf, None
 
     for update in range(updates):
@@ -56,7 +59,7 @@ def train(seed: int, updates: int):
                 choice = Categorical(logits=policy(seen))
                 action = choice.sample()
                 steps = [env.step(a) for env, a in zip(envs, action)]
-                for key, value in zip(log, (seen, action, choice.log_prob(action), torch.tensor([s[1] for s in steps], dtype=torch.float32) * 100, critic(seen)[:, 0])):
+                for key, value in zip(log, (seen, action, choice.log_prob(action), torch.tensor([s[1] for s in steps], dtype=torch.float32) * 10, critic(seen)[:, 0])):
                     log[key].append(value)
                 seen = torch.tensor(np.stack([s[0] for s in steps]))
         log = {key: torch.stack(value) for key, value in log.items()}
@@ -83,20 +86,23 @@ def train(seed: int, updates: int):
                 optimiser.step()
 
         if update % 10 == 9:
-            score = validate(policy)
+            score = validate(policy, stocks)
             if score > best:
                 best, best_layers = score, export(policy)
-            print(f"seed {seed} update {update + 1}: train {flat['reward'].sum() / ENVS / 100:+.4f}, validation {score:+.4f}", flush=True)
+            print(f"seed {seed} update {update + 1}: train {flat['reward'].sum() / ENVS / 10:+.4f}, validation {score:+.4f}", flush=True)
     return best, best_layers
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--seeds", type=int, default=3)
-    parser.add_argument("--updates", type=int, default=200)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--seeds", type=int, default=6)
+    parser.add_argument("--updates", type=int, default=400)
     args = parser.parse_args()
     torch.set_num_threads(1)
-    runs = [(*train(seed, args.updates), seed) for seed in range(args.seeds)]
+    stocks = read(args.folder, TRAINING)
+    print(f"Training on {len(stocks)} stocks.")
+    runs = [(*train(stocks, seed, args.updates), seed) for seed in range(args.seeds)]
     score, layers, seed = max(runs, key=lambda run: run[0])
-    POLICY.write_text(json.dumps({"trained_on": "2009 to 2016", "chosen_on": "2018 to 2019", "seed": seed, "validation_reward": round(score, 5), "layers": layers}))
+    POLICY.write_text(json.dumps({"stocks": [s.symbol for s in stocks], "trained_on": "2009 to 2016", "chosen_on": "2018 to 2019", "seed": seed, "validation_reward": round(score, 5), "layers": layers}))
     print(f"Saved seed {seed} with validation reward {score:+.4f}")

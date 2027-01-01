@@ -1,4 +1,4 @@
-"""Trading agents. Each one reads an observation and returns a target SPY share (None to hold) with a reason."""
+"""Trading agents. Each one reads an observation and returns the share to hold in the stock (None to keep it) with a reason."""
 import json
 from pathlib import Path
 
@@ -36,29 +36,32 @@ class RsiMacd:
 
 
 class Trend:
-    """Holds SPY above its 200-day average, and less of it when the market is volatile."""
+    """Holds the stock above its 200-day average, and less of it when it moves more than usual."""
     name, label = "trend", "Trend with volatility limit"
 
     def decide(self, seen):
         if seen["vs_sma200"] < 0:
             return 0.0, f"Price is {-seen['vs_sma200']:.1%} below its 200-day average: stay out."
-        target = round(min(1.0, 0.15 / max(seen["volatility"], 0.01)), 1)
+        target = round(min(1.0, seen["usual_volatility"] / max(seen["volatility"], 0.01)), 1)
         if abs(target - seen["weight"]) < 0.15:
             return None, f"Uptrend, and the position still fits volatility of {seen['volatility']:.0%}."
         return target, f"Uptrend with volatility of {seen['volatility']:.0%}: hold {target:.0%}."
 
 
 def features(seen: dict) -> np.ndarray:
-    """Observation as small, centred numbers for the neural network."""
+    """Observation as small numbers for the neural network, measured against how far the stock usually moves."""
+    daily = max(seen["usual_volatility"], 0.02) / 252**0.5
     return np.clip(np.array([
-        seen["return_1d"] * 50, seen["return_5d"] * 25, seen["return_20d"] * 12, seen["return_60d"] * 8,
-        seen["volatility"] * 5 - 0.8, (seen["rsi"] - 50) / 25, seen["macd"] * 80, (seen["macd"] - seen["macd_signal"]) * 200,
-        seen["vs_sma50"] * 15, seen["vs_sma200"] * 10, seen["weight"] * 2 - 1, seen["drawdown"] * 15, seen["days_left"] / 30 - 1,
+        seen["return_1d"] / daily / 2, seen["return_5d"] / daily / 4.5, seen["return_20d"] / daily / 9, seen["return_60d"] / daily / 15,
+        np.log(max(seen["volatility"], 0.01) / max(seen["usual_volatility"], 0.02)) * 1.5, (seen["rsi"] - 50) / 25,
+        seen["macd"] / daily / 2, (seen["macd"] - seen["macd_signal"]) / daily,
+        seen["vs_sma50"] / daily / 8, seen["vs_sma200"] / daily / 16,
+        seen["weight"] * 2 - 1, seen["drawdown"] / daily / 8, seen["days_left"] / 30 - 1,
     ]), -3, 3)
 
 
 class PPO:
-    """Neural network trained with PPO on 2009 to 2016. Trained in PyTorch, served with NumPy to fit a small server."""
+    """Neural network trained with PPO on many stocks from 2009 to 2016. Trained in PyTorch, served with NumPy to fit a small server."""
     name, label = "ppo", "PPO neural network"
 
     def __init__(self, layers=None):

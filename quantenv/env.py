@@ -1,21 +1,28 @@
-"""The trading episode: 60 trading days, one decision a day, filled at the next day's open."""
+"""The trading episode: 60 trading days of one stock, one decision a day, filled at the next day's open."""
 import math
 import random
 from dataclasses import dataclass
 
-from . import market
+from .market import MarketError, Prices
 
 DAYS = 60
 CASH = 10_000.0
 COST = 0.001  # Commission and slippage, as a share of the amount traded
 DRAWDOWN_WEIGHT = 0.5
 
-TASKS = {
-    "bull_2017": {"name": "2017 bull market", "first": "2017-01-01", "last": "2017-12-31"},
-    "crash_2020": {"name": "2020 crash and recovery", "first": "2020-01-01", "last": "2020-12-31"},
-    "crisis_2008": {"name": "2008 financial crisis", "first": "2008-01-01", "last": "2008-12-31"},
-    "recent": {"name": "2022 to 2026", "first": "2022-01-01", "last": "2026-04-10"},
+PERIODS = {
+    "any": {"name": "Any time", "first": "2005-01-01", "last": "2099-12-31"},
+    "2008": {"name": "2008 financial crisis", "first": "2008-01-01", "last": "2008-12-31"},
+    "2017": {"name": "2017 calm market", "first": "2017-01-01", "last": "2017-12-31"},
+    "2020": {"name": "2020 crash and recovery", "first": "2020-01-01", "last": "2020-12-31"},
+    "recent": {"name": "2022 until now", "first": "2022-01-01", "last": "2099-12-31"},
 }
+
+
+def starts(prices: Prices, period: str, days: int = DAYS) -> range:
+    """Every day an episode can start on."""
+    first, last = prices.between(PERIODS[period]["first"], PERIODS[period]["last"])
+    return range(first, last - days + 1)
 
 
 @dataclass
@@ -26,18 +33,22 @@ class Fill:
 
 
 class Episode:
-    """Prices are rescaled to start at 100 and dates stay hidden, so an agent cannot recognise the period."""
+    """Prices are rescaled to start at 100, and the dates and the stock stay hidden, so an agent cannot use what it remembers."""
 
-    def __init__(self, task: str = "bull_2017", seed: int = 0, start: int | None = None, days: int = DAYS):
+    def __init__(self, prices: Prices, period: str = "any", seed: int = 0, start: int | None = None, days: int = DAYS):
         if start is None:
-            first, last = market.days_between(TASKS[task]["first"], TASKS[task]["last"])
-            start = random.Random(f"{task}:{seed}").randint(first, last - days)
-        self.task, self.seed, self.start, self.days = task, seed, start, days
-        self.scale = 100 / market.CLOSE[start]
+            choices = starts(prices, period, days)
+            if not choices:
+                raise MarketError(f"{prices.symbol} has no prices for that period. Choose another one.")
+            start = random.Random(f"{prices.symbol}:{period}:{seed}").choice(choices)
+        self.prices, self.period, self.seed, self.start, self.days = prices, period, seed, start, days
+        self.scale = 100 / prices.close[start]
+        # How far this stock usually moves in the length of an episode, from the year before it
+        self.usual_move = float(prices.indicators["usual_volatility"][start]) * math.sqrt(days / 252)
         self.day, self.cash, self.shares = 0, CASH, 0.0
         self.value = self.peak = CASH
         self.drawdown = self.max_drawdown = self.total_reward = self.costs = 0.0
-        self.trades = 0
+        self.trades, self.values = 0, [CASH]
 
     @property
     def done(self) -> bool:
@@ -45,7 +56,7 @@ class Episode:
 
     @property
     def price(self) -> float:
-        return float(market.CLOSE[self.start + self.day] * self.scale)
+        return float(self.prices.close[self.start + self.day] * self.scale)
 
     @property
     def weight(self) -> float:
@@ -55,18 +66,18 @@ class Episode:
         i = self.start + self.day
         return {
             "day": self.day, "days_left": self.days - self.day, "price": round(self.price, 4),
-            **{name: round(float(values[i]), 6) for name, values in market.INDICATORS.items()},
+            **{name: round(float(values[i]), 6) for name, values in self.prices.indicators.items()},
             "cash": round(self.cash, 2), "shares": round(self.shares, 4), "value": round(self.value, 2),
             "weight": round(self.weight, 4), "drawdown": round(self.drawdown, 6),
         }
 
     def step(self, target: float | None) -> tuple[float, Fill]:
-        """Move the SPY share of the portfolio to `target` (0 to 1, None to hold) at the next open, then mark at that day's close."""
+        """Move the stock's share of the portfolio to `target` (0 to 1, None to hold) at the next open, then mark at that day's close."""
         if self.done:
             raise ValueError("The episode is over.")
         if target is not None and not (math.isfinite(target) and 0 <= target <= 1):
             raise ValueError("target must be between 0 and 1.")
-        opening = float(market.OPEN[self.start + self.day + 1] * self.scale)
+        opening = float(self.prices.open[self.start + self.day + 1] * self.scale)
         worth = self.cash + self.shares * opening
         amount = 0.0 if target is None else target * worth - self.shares * opening
         amount = min(amount, self.cash / (1 + COST))  # A full position leaves room for its own cost
@@ -81,6 +92,7 @@ class Episode:
         self.day += 1
         before, worst = self.value, self.max_drawdown
         self.value = self.cash + self.shares * self.price
+        self.values.append(self.value)
         self.peak = max(self.peak, self.value)
         self.drawdown = 1 - self.value / self.peak
         self.max_drawdown = max(worst, self.drawdown)
@@ -90,23 +102,25 @@ class Episode:
         return reward, fill
 
     def result(self) -> dict:
-        """Score 0.5 means as good as keeping half in cash and half in SPY over the same days."""
-        reference = replay(self.start, self.days, 0.5)
+        """Score 0.5 means as good as keeping half in cash and half in the stock.
+
+        The gap is measured against how far the stock usually moves, so a calm and a wild stock are judged alike.
+        """
+        gap = (self.total_reward - replay(self, 0.5).total_reward) / self.usual_move
+        moves = [b / a - 1 for a, b in zip(self.values, self.values[1:])]
+        mean = sum(moves) / len(moves)
+        spread = math.sqrt(sum((m - mean) ** 2 for m in moves) / len(moves))
         return {
-            "score": round(1 / (1 + math.exp(-20 * (self.total_reward - reference.total_reward))), 4),
-            "return": round(self.value / CASH - 1, 6), "max_drawdown": round(self.max_drawdown, 6),
+            "score": round(1 / (1 + math.exp(-max(-30.0, min(30.0, 1.5 * gap)))), 4),
+            "return": round(self.value / CASH - 1, 6), "hold_return": round(replay(self, 1.0).value / CASH - 1, 6),
+            "max_drawdown": round(self.max_drawdown, 6), "sharpe": round(mean / spread * math.sqrt(252), 2) if spread > 1e-9 else None,
             "trades": self.trades, "costs": round(self.costs, 2), "value": round(self.value, 2),
         }
 
-    def dates(self) -> list[str]:
-        return [str(d) for d in market.DATES[self.start:self.start + self.day + 1]]
 
-
-def replay(start: int, days: int, weight: float) -> Episode:
-    """Buy once on the first day, then hold."""
-    episode = Episode(start=start, days=days)
-    episode.values = [CASH]
-    for day in range(days):
+def replay(like: Episode, weight: float) -> Episode:
+    """The same days, but buying once on the first day and then holding."""
+    episode = Episode(like.prices, like.period, like.seed, like.start, like.days)
+    for day in range(like.days):
         episode.step(weight if day == 0 else None)
-        episode.values.append(episode.value)
     return episode

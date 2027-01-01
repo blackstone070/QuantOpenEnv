@@ -16,22 +16,25 @@ Base = declarative_base()
 
 
 class Run(Base):
-    __tablename__ = "quant_runs"
+    __tablename__ = "stock_runs"
     id = Column(String(32), primary_key=True)  # The OpenTelemetry trace ID
     agent = Column(String(40), nullable=False)
     label = Column(String(80), nullable=False)
-    task = Column(String(40), nullable=False)
+    symbol = Column(String(20), nullable=False)
+    name = Column(String(120), nullable=False)
+    currency = Column(String(10), nullable=False)
+    period = Column(String(20), nullable=False)
     seed = Column(Integer, nullable=False)
-    start = Column(Integer, nullable=False)
     status = Column(String(10), nullable=False, default="running")
     score = Column(Float)
     result = Column(JSON)
+    chart = Column(JSON)  # Dates and the two portfolios to compare with, kept because Yahoo's adjusted prices change over time
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True)
 
 
 class Span(Base):
-    __tablename__ = "quant_spans"
-    run_id = Column(String(32), ForeignKey("quant_runs.id", ondelete="CASCADE"), primary_key=True)
+    __tablename__ = "stock_spans"
+    run_id = Column(String(32), ForeignKey("stock_runs.id", ondelete="CASCADE"), primary_key=True)
     id = Column(String(16), primary_key=True)
     parent = Column(String(16))
     name = Column(String(60), nullable=False)
@@ -58,9 +61,9 @@ def add_run(**fields):
         db.commit()
 
 
-def finish_run(run_id: str, status: str, result: dict | None, spans: list[dict]):
+def finish_run(run_id: str, status: str, result: dict | None, chart: dict, spans: list[dict]):
     with Session() as db:
-        db.execute(update(Run).where(Run.id == run_id).values(status=status, result=result, score=result and result["score"]))
+        db.execute(update(Run).where(Run.id == run_id).values(status=status, result=result, chart=chart, score=result and result["score"]))
         if spans:
             db.bulk_insert_mappings(Span, spans)
         db.commit()

@@ -14,7 +14,8 @@ from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
 from . import store
-from .env import Episode
+from .env import Episode, replay
+from .market import Prices
 
 
 class SpanCollector(SpanProcessor):
@@ -47,12 +48,12 @@ tracer = provider.get_tracer("quantopenenv")
 
 
 class TracedRun:
-    def __init__(self, agent: str, label: str, task: str, seed: int):
-        self.episode = Episode(task, seed)
-        self.root = tracer.start_span("episode", attributes={"agent": agent, "task": task, "seed": seed})
+    def __init__(self, agent: str, label: str, prices: Prices, period: str, seed: int):
+        self.episode = Episode(prices, period, seed)
+        self.root = tracer.start_span("episode", attributes={"agent": agent, "symbol": prices.symbol, "period": period, "seed": seed})
         self.id = f"{self.root.get_span_context().trace_id:032x}"
         self.saved, self.lock = False, threading.Lock()
-        store.add_run(id=self.id, agent=agent, label=label, task=task, seed=seed, start=self.episode.start)
+        store.add_run(id=self.id, agent=agent, label=label, symbol=prices.symbol, name=prices.name[:120], currency=prices.currency[:10], period=period, seed=seed)
 
     def step(self, decide) -> float:
         """`decide` takes the observation and returns (target or None, reason)."""
@@ -76,6 +77,11 @@ class TracedRun:
         self.saved = True
         result = self.episode.result() if self.episode.done else None
         if result:
-            self.root.set_attributes(result)
+            self.root.set_attributes({k: v for k, v in result.items() if v is not None})
         self.root.end()
-        store.finish_run(self.id, status if result or status != "done" else "stopped", result, collector.take(self.id))
+        e, days = self.episode, self.episode.day
+        chart = {
+            "dates": [str(d) for d in e.prices.dates[e.start:e.start + days + 1]],
+            "buy_and_hold": [round(v, 2) for v in replay(e, 1.0).values[:days + 1]], "half": [round(v, 2) for v in replay(e, 0.5).values[:days + 1]],
+        }
+        store.finish_run(self.id, status if result or status != "done" else "stopped", result, chart, collector.take(self.id))
