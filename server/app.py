@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp import FastMCP
 from pydantic import BaseModel, Field
@@ -16,12 +17,16 @@ from sqlalchemy import select
 
 from quantenv import llm_agent, market, store
 from quantenv.agents import AGENTS
-from quantenv.benchmark import RESULTS
-from quantenv.env import CASH, TASKS, replay
+from quantenv.benchmark import RESULTS, compare
+from quantenv.env import PERIODS, starts
+from quantenv.market import MarketError, Prices
 from quantenv.tracing import TracedRun
+from quantenv.universe import SAVED
 from server.openenv_server import openenv
 
-WEB = Path(__file__).parent.parent / "web" / "dist"
+ROOT = Path(__file__).parent.parent
+WEB = ROOT / "web" / "dist"
+STOCKS = json.loads((ROOT / "data" / "stocks.json").read_text()) if (ROOT / "data" / "stocks.json").exists() else [{"symbol": s, "name": s, "currency": "USD"} for s in SAVED]
 LLM_RUNS_A_DAY = 8  # Keeps within a free API plan
 MAX_LIVE = 200
 LIVE_SECONDS = 3600
@@ -29,6 +34,8 @@ LIVE_SECONDS = 3600
 live: dict[str, tuple[float, TracedRun]] = {}  # Unfinished episodes played by people or MCP agents
 live_lock, llm_lock = threading.Lock(), threading.Lock()
 calls: dict[str, deque] = defaultdict(deque)
+compared: dict[str, dict] = {}
+compare_lock = threading.Lock()
 
 
 def limit(key: str, most: int, seconds: int, message: str = "Too many requests. Wait a minute, then try again."):
@@ -53,10 +60,10 @@ def visitor(request: Request) -> str:
         return request.client.host if request.client else "unknown"
 
 
-def begin(agent: str, label: str, task: str, seed: int | None) -> TracedRun:
-    if task not in TASKS:
-        raise HTTPException(422, f"Unknown market. Use one of: {', '.join(TASKS)}.")
-    run = TracedRun(agent, label, task, random.randrange(1_000_000) if seed is None else seed)
+def begin(agent: str, label: str, symbol: str, period: str, seed: int | None) -> TracedRun:
+    if period not in PERIODS:
+        raise MarketError(f"Unknown period. Use one of: {', '.join(PERIODS)}.")
+    run = TracedRun(agent, label, market.load(symbol), period, random.randrange(1_000_000) if seed is None else seed)
     now = time.monotonic()
     with live_lock:
         expired = [k for k, (used, _) in live.items() if used < now - LIVE_SECONDS]
@@ -92,25 +99,33 @@ def status(run: TracedRun) -> dict:
     return {"run_id": run.id, "done": done, "seen": run.episode.observe(), "result": run.episode.result() if done else None}
 
 
-mcp = FastMCP("QuantOpenEnv", instructions="Trade one stock index for 60 days. Start an episode, then call trade until done is true.")
+mcp = FastMCP("QuantOpenEnv", instructions="Trade any stock on Yahoo Finance for 60 days. Start an episode, then call trade until done is true.")
 
 
 @mcp.tool
-def list_markets() -> dict:
-    """The market periods an episode can use."""
-    return {key: task["name"] for key, task in TASKS.items()}
+def search_stocks(text: str) -> list[dict]:
+    """Find the Yahoo Finance symbol of a stock, fund, index or cryptocurrency by its name."""
+    limit("mcp search", 60, 60)
+    return market.search(text, STOCKS)
 
 
 @mcp.tool
-def start_episode(market: str = "recent", seed: int | None = None) -> dict:
-    """Start a 60-day episode with 10,000 dollars in cash. Returns a run_id and today's indicators."""
+def compare_agents(symbol: str) -> dict:
+    """How the built-in agents score on a stock, over every 60-day stretch outside the neural network's training years."""
     limit("mcp", 60, 60)
-    return status(begin("mcp", "MCP agent", market, seed))
+    return comparison(symbol)
+
+
+@mcp.tool
+def start_episode(symbol: str = "SPY", period: str = "any", seed: int | None = None) -> dict:
+    """Start a 60-day episode with 10,000 in cash. Periods: any, 2008, 2017, 2020, recent. Returns a run_id and today's indicators."""
+    limit("mcp", 60, 60)
+    return status(begin("mcp", "MCP agent", symbol, period, seed))
 
 
 @mcp.tool
 def trade(run_id: str, target: float | None = None, reason: str = "", days: int = 1) -> dict:
-    """Set the share of the portfolio held in the index (0 to 1, or leave out to hold) and move forward 1 to 5 days."""
+    """Set the share of the portfolio held in the stock (0 to 1, or leave out to hold) and move forward 1 to 5 days."""
     if target is not None and not 0 <= target <= 1:
         raise ValueError("target must be between 0 and 1.")
     return advance(run_id, target, reason or "No reason given.", min(max(days, 1), 5))
@@ -123,25 +138,29 @@ mcp_app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True, hos
 async def lifespan(app):
     store.start_up()
     if not recent_runs():  # Give a new database something to show
-        for agent, task in (("trend", "crisis_2008"), ("rsi_macd", "recent"), ("ppo", "crash_2020")):
-            play_to_end(TracedRun(agent, AGENTS[agent].label, task, 1), AGENTS[agent]())
+        for agent, period in (("trend", "2008"), ("rsi_macd", "recent"), ("ppo", "2020")):
+            play_to_end(TracedRun(agent, AGENTS[agent].label, market.bundled(), period, 1), AGENTS[agent]())
     async with mcp_app.lifespan(app):
         yield
 
 
-app = FastAPI(title="QuantOpenEnv", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="QuantOpenEnv", version="3.0.0", lifespan=lifespan)
 openenv.register_routes(app)
 
 
-class RunRequest(BaseModel):
-    agent: str
-    task: str = "recent"
-    seed: int | None = Field(None, ge=0, le=10**9)
+@app.exception_handler(MarketError)
+def market_error(request: Request, error: MarketError):
+    return JSONResponse({"detail": str(error)}, 422)
 
 
 class PlayRequest(BaseModel):
-    task: str = "recent"
+    symbol: str = Field("SPY", max_length=20)
+    period: str = "any"
     seed: int | None = Field(None, ge=0, le=10**9)
+
+
+class RunRequest(PlayRequest):
+    agent: str
 
 
 class TradeRequest(BaseModel):
@@ -153,7 +172,42 @@ class TradeRequest(BaseModel):
 def info():
     agents = [{"name": a.name, "label": a.label, "ready": True} for a in AGENTS.values()]
     agents.append({"name": "llm", "label": llm_agent.LanguageModel.label, "ready": bool(llm_agent.API_KEY)})
-    return {"agents": agents, "tasks": [{"name": k, "label": t["name"]} for k, t in TASKS.items()], "benchmark": json.loads(RESULTS.read_text())}
+    results = json.loads(RESULTS.read_text())
+    return {"agents": agents, "periods": [{"name": k, "label": p["name"]} for k, p in PERIODS.items()], "stocks": STOCKS, "benchmark": results}
+
+
+@app.get("/api/search")
+def search(q: str, request: Request):
+    limit(f"search {visitor(request)}", 60, 60)
+    return market.search(q[:40], STOCKS)
+
+
+def describe(prices: Prices) -> dict:
+    return {"symbol": prices.symbol, "name": prices.name, "currency": prices.currency, "first": str(prices.dates[0]), "last": str(prices.dates[-1]),
+            "price": round(float(prices.close[-1]), 2), "periods": [p for p in PERIODS if len(starts(prices, p))]}
+
+
+@app.get("/api/stocks/{symbol}")
+def stock(symbol: str, request: Request):
+    limit(f"stock {visitor(request)}", 40, 300)
+    return describe(market.load(symbol))
+
+
+def comparison(symbol: str) -> dict:
+    prices = market.load(symbol)
+    with compare_lock:  # One at a time, because the free server is small
+        known = compared.get(prices.symbol)
+        if not known or known["through"] != str(prices.dates[-1]):
+            if len(compared) > 500:
+                compared.clear()
+            known = compared[prices.symbol] = compare(prices)
+    return known
+
+
+@app.get("/api/stocks/{symbol}/compare")
+def compare_stock(symbol: str, request: Request):
+    limit(f"compare {visitor(request)}", 20, 300)
+    return comparison(symbol)
 
 
 def play_to_end(run: TracedRun, agent):
@@ -184,7 +238,7 @@ def start_run(body: RunRequest, request: Request, background: BackgroundTasks):
             raise HTTPException(429, "The language model is busy with another run. Try again in a few minutes.")
         try:
             limit("llm", LLM_RUNS_A_DAY, 86400, "The language model has used its free runs for today. Try another agent.")
-            run = begin("llm", llm_agent.LanguageModel.label, body.task, body.seed)
+            run = begin("llm", llm_agent.LanguageModel.label, body.symbol, body.period, body.seed)
         except BaseException:
             llm_lock.release()
             raise
@@ -192,7 +246,7 @@ def start_run(body: RunRequest, request: Request, background: BackgroundTasks):
         return {"id": run.id}
     if body.agent not in AGENTS:
         raise HTTPException(422, "Unknown agent.")
-    run = begin(body.agent, AGENTS[body.agent].label, body.task, body.seed)
+    run = begin(body.agent, AGENTS[body.agent].label, body.symbol, body.period, body.seed)
     play_to_end(run, AGENTS[body.agent]())
     with live_lock:
         live.pop(run.id, None)
@@ -203,7 +257,7 @@ def start_run(body: RunRequest, request: Request, background: BackgroundTasks):
 def recent_runs():
     with store.Session() as db:
         rows = db.scalars(select(store.Run).where(store.Run.status == "done").order_by(store.Run.created_at.desc()).limit(12))
-        return [{"id": r.id, "label": r.label, "task": r.task, "score": r.score, "return": r.result["return"], "created": r.created_at.isoformat()} for r in rows]
+        return [{"id": r.id, "label": r.label, "symbol": r.symbol, "period": r.period, "score": r.score, "return": r.result["return"], "created": r.created_at.isoformat()} for r in rows]
 
 
 @app.get("/api/runs/{run_id}")
@@ -212,17 +266,14 @@ def get_run(run_id: str):
         run = db.get(store.Run, run_id)
         if not run:
             raise HTTPException(404, "This run does not exist, or it was removed to make room for newer ones.")
-        body = {"id": run.id, "agent": run.agent, "label": run.label, "task": run.task, "seed": run.seed, "status": run.status, "result": run.result}
+        body = {"id": run.id, "agent": run.agent, "label": run.label, "symbol": run.symbol, "name": run.name, "currency": run.currency,
+                "period": run.period, "seed": run.seed, "status": run.status, "result": run.result}
         if run.status == "running":
             entry = live.get(run_id)
             return {**body, "day": entry[1].episode.day if entry else 0}
         spans = db.scalars(select(store.Span).where(store.Span.run_id == run_id).order_by(store.Span.start_us)).all()
-    days = sum(s.name == "day" for s in spans)
     return {
-        **body, "dates": [str(d) for d in market.DATES[run.start:run.start + days + 1]],
-        "prices": [round(float(p) * 100 / float(market.CLOSE[run.start]), 3) for p in market.CLOSE[run.start:run.start + days + 1]],
-        "buy_and_hold": [round(v, 2) for v in replay(run.start, days, 1.0).values] if days else [CASH],
-        "half": [round(v, 2) for v in replay(run.start, days, 0.5).values] if days else [CASH],
+        **body, **run.chart,
         "spans": [{"id": s.id, "parent": s.parent, "name": s.name, "start": s.start_us, "duration": s.duration_us, "attributes": s.attributes} for s in spans],
     }
 
@@ -230,7 +281,7 @@ def get_run(run_id: str):
 @app.post("/api/play")
 def play(body: PlayRequest, request: Request):
     limit(f"run {visitor(request)}", 20, 60)
-    return status(begin("person", "Person", body.task, body.seed))
+    return status(begin("person", "Person", body.symbol, body.period, body.seed))
 
 
 @app.post("/api/play/{run_id}")
