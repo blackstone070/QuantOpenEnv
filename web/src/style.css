@@ -19,8 +19,18 @@ nav { display: flex; gap: 20px; }
 .brand { font: 700 22px "Inter Tight", sans-serif; color: var(--ink); text-decoration: none; }
 footer.wrap { margin-top: 72px; padding-bottom: 28px; color: var(--muted); font-size: 14.5px; }
 
-.controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; margin-top: 30px; }
-.controls label { display: grid; gap: 6px; font-size: 15px; color: var(--muted); flex: 1 1 210px; max-width: 320px; }
+.controls { display: grid; grid-template-columns: 2fr 1.4fr 1.4fr auto; align-items: start; gap: 14px; margin-top: 30px; }
+.controls label { display: grid; gap: 6px; font-size: 15px; color: var(--muted); }
+.buttons { display: flex; gap: 14px; margin-top: 29px; }
+.buttons > * { white-space: nowrap; justify-content: center; }
+.picker { position: relative; }
+.picker input { font: inherit; font-size: 18px; color: var(--ink); background: #000; border: 1.5px solid var(--edge); border-radius: 6px; width: 100%; min-height: 50px; padding: 0 14px; margin-top: 6px; }
+.picker input::placeholder { color: var(--muted); opacity: 1; }
+.picker ul { position: absolute; z-index: 2; top: 84px; left: 0; right: 0; min-width: min(340px, 90vw); list-style: none; margin: 0; padding: 6px; background: #101211; border: 1.5px solid var(--edge); border-radius: 6px; }
+.picker li { display: flex; gap: 12px; align-items: baseline; padding: 11px 10px; cursor: pointer; border-radius: 4px; }
+.picker li span { color: var(--muted); font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker li:hover, .picker li[aria-selected=true] { background: #262b29; }
+.picker .bad { margin: 8px 0 0; font-size: 15px; }
 select, button, .plain { font: inherit; color: var(--ink); min-height: 50px; border-radius: 6px; }
 select { background: #000; border: 1.5px solid var(--edge); padding: 0 12px; width: 100%; }
 button { cursor: pointer; }
@@ -78,6 +88,10 @@ table { border-collapse: collapse; width: 100%; min-width: 700px; font-variant-n
 th, td { text-align: left; padding: 12px 18px 12px 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; }
 thead th { color: var(--muted); font-size: 14.5px; vertical-align: bottom; }
 tbody th { font-weight: 600; }
+.wide { width: 24%; }
+.range { position: relative; max-width: 260px; height: 22px; min-width: 150px; background: linear-gradient(var(--edge), var(--edge)) 50% 0 / 1.5px 100% no-repeat; }
+.range i { position: absolute; top: 8px; height: 6px; background: #2b7f4b; }
+.range b { position: absolute; top: 4px; width: 4px; height: 14px; margin-left: -2px; background: var(--ink); }
 td small { color: var(--muted); margin-left: 8px; font-size: 13.5px; }
 .up { color: var(--green); }
 .down { color: var(--coral); }
@@ -88,11 +102,17 @@ td small { color: var(--muted); margin-left: 8px; font-size: 13.5px; }
 .connect p { max-width: 66ch; margin-top: 12px; }
 .connect code { display: block; margin-top: 12px; padding: 14px 16px; border-left: 3px solid var(--orange); background: #101211; overflow-wrap: anywhere; font-size: 15px; }
 
+@media (min-width: 761px) and (max-width: 1080px) {
+  .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .picker { grid-column: 1 / -1; }
+  .buttons { margin-top: 0; }
+}
 @media (max-width: 760px) {
   .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .inspect { grid-template-columns: minmax(0, 1fr); }
-  .controls > * { flex: 1 1 100%; max-width: none; justify-content: center; }
-  .controls label { justify-content: stretch; }
+  .controls { grid-template-columns: minmax(0, 1fr); }
+  .buttons { margin-top: 4px; }
+  .buttons > * { flex: 1; padding: 0 10px; }
   .recent li { grid-template-columns: 1fr 50px; }
   .recent span { grid-row: 2; }
 }

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { call, dollars, type Play } from './api';
+import { call, money, type Play, type Stock } from './api';
 import { Chart } from './Chart';
 import { SeenList } from './RunView';
 
-/** A person trades the same hidden market the agents get. */
-export function PlayView() {
+/** A person trades the same hidden days the agents get. */
+export function PlayView({ stock, period }: { stock: Stock; period: string }) {
   const [game, setGame] = useState<Play | null>(null);
   const [prices, setPrices] = useState<number[]>([]);
   const [target, setTarget] = useState(0);
@@ -15,7 +15,7 @@ export function PlayView() {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    call<Play>('play', { task: 'recent' }).then(next => { setGame(next); setPrices([next.seen.price]); }).catch(e => setError(e.message));
+    call<Play>('play', { symbol: stock.symbol, period }).then(next => { setGame(next); setPrices([next.seen.price]); }).catch(e => setError(e.message));
   }, []);
 
   async function move(days: number) {
@@ -32,14 +32,14 @@ export function PlayView() {
     setBusy(false);
   }
 
-  if (!game) return error ? <p className="bad" role="alert">{error}</p> : <p className="note">Picking a market</p>;
+  if (!game) return error ? <p className="bad" role="alert">{error}</p> : <p className="note">Picking 60 days</p>;
   return (
     <article>
-      <h2>Your turn to trade</h2>
-      <p className="note">You have {dollars(game.seen.value)} and {game.seen.days_left} days left. The dates are shown at the end. Each trade costs 0.1%.</p>
-      <Chart label="SPY price so far" days={60} format={n => n.toFixed(1)} lines={[{ name: 'price', color: 'var(--blue)', values: prices }]} />
+      <h2>Your turn to trade {stock.name}</h2>
+      <p className="note">You have {money(game.seen.value, stock.currency)} and {game.seen.days_left} days left. The dates are shown at the end. Each trade costs 0.1%.</p>
+      <Chart label="Rescaled price so far" days={60} format={n => n.toFixed(1)} lines={[{ name: 'price', color: 'var(--blue)', values: prices }]} />
       <div className="order">
-        <fieldset><legend>Share to hold in SPY</legend>
+        <fieldset><legend>Share to hold in the stock</legend>
           {[0, 0.25, 0.5, 0.75, 1].map(share => <label key={share}><input type="radio" name="share" checked={target === share} onChange={() => setTarget(share)} /><span>{share * 100}%</span></label>)}
         </fieldset>
         <button className="main" disabled={busy} onClick={() => move(1)}>Next day</button>
