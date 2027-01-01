@@ -58,7 +58,7 @@ export function Leaderboard({ info }: { info: Info }) {
             {periods.map(p => { const cell = row.periods[p.name]; return <td key={p.name}><b className={cell.score >= 0.5 ? 'up' : 'down'}>{cell.score.toFixed(2)}</b><small>{percent(cell.return)}</small></td>; })}</tr>
         ))}</tbody>
       </table></div>
-      <p className="note">A score of 0.5 equals keeping half in cash and half in the stock. Return adds to the score, half of the worst drop takes away, and both are measured against how far the stock usually moves. The small figure is the average return. These companies are all well known today, so holding them looks better than it would for a random stock.</p>
+      <p className="note">A score of 0.5 equals keeping half in cash and half in the stock. Return adds to the score, a fifth of the worst drop takes away, and both are measured against how far the stock usually moves. The small figure is the average return. These companies are all well known today, so holding them looks better than it would for a random stock.</p>
     </section>
   );
 }
