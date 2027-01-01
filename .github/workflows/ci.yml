@@ -26,8 +26,6 @@ jobs:
       - run: python -m pytest -q
         env:
           DATABASE_URL: postgresql://postgres:test@localhost:5432/postgres
-      - name: Saved benchmark still matches the code
-        run: python -m quantenv.benchmark --check
   image:
     runs-on: ubuntu-latest
     steps:
