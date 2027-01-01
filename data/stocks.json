@@ -1,0 +1,471 @@
+[
+ {
+  "symbol": "SPY",
+  "name": "State Street SPDR S&P 500 ETF Trust",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "QQQ",
+  "name": "Invesco QQQ Trust",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "IWM",
+  "name": "iShares Russell 2000 ETF",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "EEM",
+  "name": "iShares MSCI Emerging Markets ETF",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "TLT",
+  "name": "iShares 20+ Year Treasury Bond ETF",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "GLD",
+  "name": "SPDR Gold Shares",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "AAPL",
+  "name": "Apple Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "MSFT",
+  "name": "Microsoft Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "JPM",
+  "name": "JPMorgan Chase & Co.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "BAC",
+  "name": "Bank of America Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "XOM",
+  "name": "ExxonMobil Holdings Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "JNJ",
+  "name": "Johnson & Johnson",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "PG",
+  "name": "The Procter & Gamble Company",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "KO",
+  "name": "The Coca-Cola Company",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "WMT",
+  "name": "Walmart Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "DIS",
+  "name": "The Walt Disney Company",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "INTC",
+  "name": "Intel Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "CSCO",
+  "name": "Cisco Systems, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "IBM",
+  "name": "International Business Machines Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "GE",
+  "name": "GE Aerospace",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "F",
+  "name": "Ford Motor Company",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "CAT",
+  "name": "Caterpillar Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "BA",
+  "name": "The Boeing Company",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "PFE",
+  "name": "Pfizer Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "T",
+  "name": "AT&T Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "RELIANCE.NS",
+  "name": "Reliance Industries Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "TCS.NS",
+  "name": "Tata Consultancy Services Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "INFY.NS",
+  "name": "Infosys Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "HDFCBANK.NS",
+  "name": "HDFC Bank Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "ITC.NS",
+  "name": "ITC Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "SBIN.NS",
+  "name": "State Bank of India",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "TATASTEEL.NS",
+  "name": "Tata Steel Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "MARUTI.NS",
+  "name": "Maruti Suzuki India Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "SUNPHARMA.NS",
+  "name": "Sun Pharmaceutical Industries Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "AMZN",
+  "name": "Amazon.com, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "NVDA",
+  "name": "NVIDIA Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "GOOGL",
+  "name": "Alphabet Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "MCD",
+  "name": "McDonald's Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "NKE",
+  "name": "NIKE, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "GS",
+  "name": "The Goldman Sachs Group, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "HD",
+  "name": "The Home Depot, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "CVX",
+  "name": "Chevron Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "ICICIBANK.NS",
+  "name": "ICICI Bank Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "LT.NS",
+  "name": "Larsen & Toubro Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "HINDUNILVR.NS",
+  "name": "Hindustan Unilever Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "BHARTIARTL.NS",
+  "name": "Bharti Airtel Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "TSLA",
+  "name": "Tesla, Inc.",
+  "currency": "USD",
+  "first": "2010-06-29",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "META",
+  "name": "Meta Platforms, Inc.",
+  "currency": "USD",
+  "first": "2012-05-18",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "NFLX",
+  "name": "Netflix, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "AMD",
+  "name": "Advanced Micro Devices, Inc.",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "AVGO",
+  "name": "Broadcom Inc.",
+  "currency": "USD",
+  "first": "2009-08-06",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "V",
+  "name": "Visa Inc.",
+  "currency": "USD",
+  "first": "2008-03-19",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "COST",
+  "name": "Costco Wholesale Corporation",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "WIPRO.NS",
+  "name": "Wipro Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "TITAN.NS",
+  "name": "Titan Company Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "ADANIENT.NS",
+  "name": "Adani Enterprises Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "BAJFINANCE.NS",
+  "name": "Bajaj Finance Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "AXISBANK.NS",
+  "name": "Axis Bank Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "KOTAKBANK.NS",
+  "name": "Kotak Mahindra Bank Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "ONGC.NS",
+  "name": "Oil and Natural Gas Corporation Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "NTPC.NS",
+  "name": "NTPC Limited",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "^NSEI",
+  "name": "NIFTY 50",
+  "currency": "INR",
+  "first": "2007-09-17",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "^BSESN",
+  "name": "S&P BSE SENSEX",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "^GSPC",
+  "name": "S&P 500",
+  "currency": "USD",
+  "first": "2005-01-03",
+  "last": "2026-12-31"
+ },
+ {
+  "symbol": "BTC-USD",
+  "name": "Bitcoin USD",
+  "currency": "USD",
+  "first": "2014-09-17",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "ETH-USD",
+  "name": "Ethereum USD",
+  "currency": "USD",
+  "first": "2017-11-09",
+  "last": "2027-01-01"
+ },
+ {
+  "symbol": "USDINR=X",
+  "name": "USD/INR",
+  "currency": "INR",
+  "first": "2005-01-03",
+  "last": "2027-01-01"
+ }
+]
