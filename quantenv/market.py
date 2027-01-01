@@ -24,7 +24,7 @@ BUNDLED = Path(__file__).parent.parent / "data" / "sp500_history.csv"
 CACHE = Path(tempfile.gettempdir()) / "quantopenenv-prices"
 FRESH_SECONDS = 12 * 3600
 KEEP_IN_MEMORY = 24
-FIRST_DATE = "2005-01-01"
+FIRST_DATE = "2006-10-01"  # Yahoo's earlier prices for Indian stocks have impossible jumps from missed splits
 WARM_UP = 252  # A year, used for the longest indicators and for how much the stock usually moves
 SYMBOL = re.compile(r"[A-Z0-9^][A-Z0-9.^=&-]{0,19}")
 
@@ -57,7 +57,7 @@ class Prices:
     def __init__(self, symbol, dates, opens, closes, name="", currency="USD"):
         self.symbol, self.name, self.currency = symbol, name or symbol, currency or "USD"
         dates, opens, closes = np.asarray(dates, dtype=str), np.asarray(opens, dtype=float), np.asarray(closes, dtype=float)
-        good = np.isfinite(closes) & (closes > 0)
+        good = np.isfinite(closes) & (closes > 0) & (dates >= FIRST_DATE)
         dates, opens, closes = dates[good], opens[good], closes[good]
         before = np.concatenate([closes[:1], closes[:-1]])
         # A missing or impossible opening price becomes the previous close

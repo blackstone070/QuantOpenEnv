@@ -8,7 +8,7 @@ from .market import MarketError, Prices
 DAYS = 60
 CASH = 10_000.0
 COST = 0.001  # Commission and slippage, as a share of the amount traded
-DRAWDOWN_WEIGHT = 0.5
+DRAWDOWN_WEIGHT = 0.2  # Set on 2009 to 2019, so that holding a stock is slightly better than cash in normal years
 
 PERIODS = {
     "any": {"name": "Any time", "first": "2005-01-01", "last": "2099-12-31"},
@@ -96,7 +96,7 @@ class Episode:
         self.peak = max(self.peak, self.value)
         self.drawdown = 1 - self.value / self.peak
         self.max_drawdown = max(worst, self.drawdown)
-        # Rewards add up to the final return minus half the worst drawdown, which is what the score uses
+        # Rewards add up to the final return minus a fifth of the worst drawdown, which is what the score uses
         reward = (self.value - before) / CASH - DRAWDOWN_WEIGHT * (self.max_drawdown - worst)
         self.total_reward += reward
         return reward, fill

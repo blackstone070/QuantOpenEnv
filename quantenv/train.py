@@ -17,7 +17,7 @@ from .gym_env import TradingEnv
 from .snapshot import read
 from .universe import TRAINING
 
-ENVS, GAMMA, LAMBDA, CLIP = 64, 0.99, 0.95, 0.2
+ENVS, GAMMA, LAMBDA, CLIP = 64, 0.997, 0.95, 0.2
 
 
 def network(outputs):
@@ -51,6 +51,7 @@ def train(stocks, seed: int, updates: int):
     best, best_layers = -np.inf, None
 
     for update in range(updates):
+        optimiser.param_groups[0]["lr"] = 1e-3 * (1 - update / updates)
         # Every episode lasts the same 60 days, so one rollout is one full episode in each copy
         seen = torch.tensor(np.stack([env.reset(seed=seed * 1_000_000 + update * ENVS + i)[0] for i, env in enumerate(envs)]))
         log = {"seen": [], "action": [], "logp": [], "reward": [], "value": []}
@@ -79,7 +80,7 @@ def train(stocks, seed: int, updates: int):
                 a = (a - a.mean()) / (a.std() + 1e-8)
                 ratio = (choice.log_prob(flat["action"][batch]) - flat["logp"][batch]).exp()
                 loss = (-torch.min(ratio * a, ratio.clamp(1 - CLIP, 1 + CLIP) * a).mean()
-                        + 0.5 * (critic(flat["seen"][batch])[:, 0] - returns[batch]).pow(2).mean() - 0.01 * choice.entropy().mean())
+                        + 0.5 * (critic(flat["seen"][batch])[:, 0] - returns[batch]).pow(2).mean() - 0.005 * choice.entropy().mean())
                 optimiser.zero_grad()
                 loss.backward()
                 nn.utils.clip_grad_norm_([*policy.parameters(), *critic.parameters()], 0.5)
@@ -96,13 +97,14 @@ def train(stocks, seed: int, updates: int):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--first-seed", type=int, default=0)
     parser.add_argument("--seeds", type=int, default=6)
     parser.add_argument("--updates", type=int, default=400)
     args = parser.parse_args()
     torch.set_num_threads(1)
     stocks = read(args.folder, TRAINING)
     print(f"Training on {len(stocks)} stocks.")
-    runs = [(*train(stocks, seed, args.updates), seed) for seed in range(args.seeds)]
+    runs = [(*train(stocks, seed, args.updates), seed) for seed in range(args.first_seed, args.first_seed + args.seeds)]
     score, layers, seed = max(runs, key=lambda run: run[0])
     POLICY.write_text(json.dumps({"stocks": [s.symbol for s in stocks], "trained_on": "2009 to 2016", "chosen_on": "2018 to 2019", "seed": seed, "validation_reward": round(score, 5), "layers": layers}))
     print(f"Saved seed {seed} with validation reward {score:+.4f}")

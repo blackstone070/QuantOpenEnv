@@ -20,7 +20,7 @@ EVERY = 5  # Ask once a trading week, which keeps a run within free API limits
 TRIES = 2
 
 SYSTEM = """You manage a 10,000 dollar portfolio of cash and one stock index for 60 trading days.
-Your score rises with return and falls with half of the worst drawdown. Each trade costs 0.1% of the amount traded.
+Your score rises with return and falls with a fifth of the worst drawdown. Each trade costs 0.1% of the amount traded.
 Prices are rescaled and the dates are hidden. Judge only from the numbers you are given.
 Answer with JSON only: {"target": share of the portfolio in the index from 0 to 1, "reason": "one short sentence"}"""
 
