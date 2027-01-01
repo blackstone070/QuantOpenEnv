@@ -1,31 +1,19 @@
-FROM python:3.11-slim
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json ./
+RUN npm install --no-fund --no-audit
+COPY web ./
+RUN npm run build
+
+FROM python:3.13-slim
 WORKDIR /app
-
-# System dependencies
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends build-essential curl && \
-    rm -rf /var/lib/apt/lists/*
-
-# Install uv
-RUN pip install uv
-
-# Python dependencies
-COPY requirements.txt .
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy all project files
-COPY . .
-
-# Ensure server is a proper Python package
-RUN touch server/__init__.py
-
-# Validate the bundled CSV exists
-RUN python download_data.py
-
-# Health check
-HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
-  CMD curl -f http://localhost:8000/health || exit 1
-
+COPY quantenv ./quantenv
+COPY server ./server
+COPY data ./data
+COPY --from=web /web/dist ./web/dist
+USER nobody
+ENV HOME=/tmp PORT=8000 PYTHONUNBUFFERED=1
 EXPOSE 8000
-
 CMD ["python", "-m", "server.app"]
