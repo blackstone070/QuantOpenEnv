@@ -1,0 +1,160 @@
+{
+ "seeds": 100,
+ "agents": [
+  {
+   "agent": "trend",
+   "label": "Trend with volatility limit",
+   "score": 0.5486,
+   "tasks": {
+    "bull_2017": {
+     "score": 0.5733,
+     "return": 0.0395,
+     "max_drawdown": 0.0197,
+     "trades": 1
+    },
+    "crash_2020": {
+     "score": 0.4014,
+     "return": 0.013,
+     "max_drawdown": 0.0805,
+     "trades": 4.84
+    },
+    "crisis_2008": {
+     "score": 0.6747,
+     "return": -0.0147,
+     "max_drawdown": 0.0148,
+     "trades": 1.39
+    },
+    "recent": {
+     "score": 0.545,
+     "return": 0.0231,
+     "max_drawdown": 0.0382,
+     "trades": 2.07
+    }
+   }
+  },
+  {
+   "agent": "cash",
+   "label": "Stay in cash",
+   "score": 0.5478,
+   "tasks": {
+    "bull_2017": {
+     "score": 0.4271,
+     "return": 0.0,
+     "max_drawdown": 0.0,
+     "trades": 0
+    },
+    "crash_2020": {
+     "score": 0.4799,
+     "return": 0.0,
+     "max_drawdown": 0.0,
+     "trades": 0
+    },
+    "crisis_2008": {
+     "score": 0.7641,
+     "return": 0.0,
+     "max_drawdown": 0.0,
+     "trades": 0
+    },
+    "recent": {
+     "score": 0.5202,
+     "return": 0.0,
+     "max_drawdown": 0.0,
+     "trades": 0
+    }
+   }
+  },
+  {
+   "agent": "rsi_macd",
+   "label": "RSI and MACD rules",
+   "score": 0.5026,
+   "tasks": {
+    "bull_2017": {
+     "score": 0.3767,
+     "return": -0.0022,
+     "max_drawdown": 0.0179,
+     "trades": 6.12
+    },
+    "crash_2020": {
+     "score": 0.4893,
+     "return": 0.0334,
+     "max_drawdown": 0.0825,
+     "trades": 11.75
+    },
+    "crisis_2008": {
+     "score": 0.6151,
+     "return": 0.0072,
+     "max_drawdown": 0.1113,
+     "trades": 11.5
+    },
+    "recent": {
+     "score": 0.5294,
+     "return": 0.0261,
+     "max_drawdown": 0.0461,
+     "trades": 10.81
+    }
+   }
+  },
+  {
+   "agent": "ppo",
+   "label": "PPO neural network",
+   "score": 0.4822,
+   "tasks": {
+    "bull_2017": {
+     "score": 0.4271,
+     "return": 0.0,
+     "max_drawdown": 0.0,
+     "trades": 0
+    },
+    "crash_2020": {
+     "score": 0.6502,
+     "return": 0.0603,
+     "max_drawdown": 0.0583,
+     "trades": 3.88
+    },
+    "crisis_2008": {
+     "score": 0.3195,
+     "return": -0.0809,
+     "max_drawdown": 0.1549,
+     "trades": 1.79
+    },
+    "recent": {
+     "score": 0.5318,
+     "return": 0.0244,
+     "max_drawdown": 0.0365,
+     "trades": 1.72
+    }
+   }
+  },
+  {
+   "agent": "buy_and_hold",
+   "label": "Buy and hold",
+   "score": 0.4551,
+   "tasks": {
+    "bull_2017": {
+     "score": 0.5733,
+     "return": 0.0395,
+     "max_drawdown": 0.0197,
+     "trades": 1
+    },
+    "crash_2020": {
+     "score": 0.5265,
+     "return": 0.0591,
+     "max_drawdown": 0.1301,
+     "trades": 1
+    },
+    "crisis_2008": {
+     "score": 0.2379,
+     "return": -0.096,
+     "max_drawdown": 0.1744,
+     "trades": 1
+    },
+    "recent": {
+     "score": 0.4825,
+     "return": 0.0262,
+     "max_drawdown": 0.0749,
+     "trades": 1
+    }
+   }
+  }
+ ]
+}
